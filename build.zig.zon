@@ -1,0 +1,8 @@
+.{
+    .name = .pwnode,
+    .version = "0.0.1",
+    .fingerprint = 0x5529a7e4592874ef, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}
