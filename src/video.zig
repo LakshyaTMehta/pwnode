@@ -25,7 +25,7 @@ pub const Frame = struct {
     format: Format,
     width: u32,
     height: u32,
-    t: u64, // ns, PipeWire's clock (CLOCK_MONOTONIC)
+    t: u64, // ns, the graph's clock (CLOCK_MONOTONIC, unless a network camera drives it)
     seq: u64, // its number on the port: gaps are frames this reader didn't get
     /// The memory as it came: one block holding every plane, or a block per plane.
     blocks: [4][]const u8,
