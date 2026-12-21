@@ -20,7 +20,7 @@ pub fn build(b: *std.Build) void {
     });
     // libpipewire through the dev shell's pkg-config
     mod.linkSystemLibrary("libpipewire-0.3", .{});
-    for ([_][]const u8{ "src/pw/node.c", "src/pw/midi.c", "src/pw/video.c", "src/pw/volume.c" }) |f|
+    for ([_][]const u8{ "src/pw/node.c", "src/pw/midi.c", "src/pw/video.c", "src/pw/links.c", "src/pw/volume.c" }) |f|
         mod.addCSourceFile(.{ .file = b.path(f), .flags = &.{ "-std=gnu11", "-Wall" } });
 
     const test_step = b.step("test", "Run tests");

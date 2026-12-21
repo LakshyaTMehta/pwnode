@@ -50,6 +50,12 @@ pub const Options = struct {
     /// graph at this many cycles a second: each cycle every video input takes
     /// its newest frame (many cameras on one node, none clocking the others).
     driver_hz: u32 = 0,
+    /// Follow who is linked to the ports: `peer` and `on_links` (PipeWire's
+    /// registry, ~200 KB of tables; off unless asked for).
+    track_links: bool = false,
+    /// Called (PipeWire's main loop thread) when a link into or out of the
+    /// node comes or goes; needs track_links. May call `peer`.
+    on_links: ?struct { ctx: *anyopaque, f: *const fn (*anyopaque) void } = null,
 };
 
 /// A port's stream, whatever its kind.
@@ -79,12 +85,13 @@ gpa: std.mem.Allocator,
 pw: *c.pwn_node,
 ports: std.ArrayList(Port) = .empty,
 processor: std.atomic.Value(?*const Processor) = .init(null),
+on_links: @FieldType(Options, "on_links") = null,
 
 /// Creates the node in PipeWire (no ports, unlinked) and starts its thread.
 pub fn start(gpa: std.mem.Allocator, opts: Options) !*Node {
     const n = try gpa.create(Node);
     errdefer gpa.destroy(n);
-    n.* = .{ .gpa = gpa, .pw = undefined };
+    n.* = .{ .gpa = gpa, .pw = undefined, .on_links = opts.on_links };
     n.pw = c.pwn_start(&.{
         .name = opts.name.ptr,
         .description = if (opts.description) |d| d.ptr else null,
@@ -93,6 +100,7 @@ pub fn start(gpa: std.mem.Allocator, opts: Options) !*Node {
         .volume = opts.volume,
         .media_type = if (opts.media_type) |m| m.ptr else null,
         .driver_hz = opts.driver_hz,
+        .track_links = opts.track_links,
         .user = n,
         .callbacks = .{
             .audio_in = audio.Stream.onIn,
@@ -100,6 +108,7 @@ pub fn start(gpa: std.mem.Allocator, opts: Options) !*Node {
             .midi_in = midi.Stream.onIn,
             .midi_out = midi.Stream.onOut,
             .video_in = video.Stream.onIn,
+            .links_changed = onLinks,
             .cycle = onCycle,
         },
     }) orelse return error.PipeWire;
@@ -124,6 +133,19 @@ pub const Processor = struct {
 pub fn setProcessor(n: *Node, p: ?*const Processor) void {
     n.processor.store(p, .release);
     if (p == null and c.pwn_sync(n.pw) != 0) log.err("clearing the processor: a cycle is stuck", .{});
+}
+
+fn onLinks(user: ?*anyopaque) callconv(.c) void {
+    const n: *Node = @ptrCast(@alignCast(user));
+    if (n.on_links) |l| l.f(l.ctx);
+}
+
+/// The name (node.name) of a node linked into our input port `port`, into
+/// `buf`; null when nothing is linked there, it isn't known yet, or
+/// track_links is off. Any thread.
+pub fn peer(n: *Node, port: [:0]const u8, buf: []u8) ?[]const u8 {
+    if (c.pwn_peer(n.pw, port.ptr, buf.ptr, buf.len) != 0) return null;
+    return std.mem.sliceTo(buf, 0);
 }
 
 fn onCycle(user: ?*anyopaque, frames: u32, rate: u32, nsec: u64) callconv(.c) void {

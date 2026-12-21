@@ -14,6 +14,7 @@
 // left in place and -ETIMEDOUT returned: the caller must then NOT free `user`.
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 enum pwn_kind { PWN_AUDIO, PWN_VIDEO, PWN_MIDI };
@@ -50,6 +51,9 @@ struct pwn_callbacks {
     uint32_t (*midi_out)(void *user, uint32_t *words, uint32_t max);
     // in: a frame arrived (this cycle's; at most one per cycle). Copy what you need.
     void (*video_in)(void *user, const struct pwn_video_frame *frame, uint64_t nsec);
+    // NULL, or (with options.track_links) a link into or out of the node came
+    // or went, with the node's `user`. Main loop thread: may call pwn_peer.
+    void (*links_changed)(void *user);
     // NULL, or once per cycle after every input and before any output, with the
     // node's `user` (pwn_options): a processor turning this cycle's inputs into
     // its outputs with no added latency. Realtime: no blocking, no allocating.
@@ -70,6 +74,9 @@ struct pwn_options {
     // this many times a second: each tick every input takes its newest frame
     // (cam-hub: many cameras, none of them clocking the others).
     uint32_t driver_hz;
+    // Follow who is linked to the ports (pwn_peer, callbacks.links_changed):
+    // PipeWire's registry, ~200 KB of tables.
+    bool track_links;
     struct pwn_callbacks callbacks;
 };
 
@@ -94,6 +101,11 @@ int pwn_stop(struct pwn_node *n);
 // Waits out a cycle in progress: after it, no cycle still sees what was
 // changed before it (e.g. a processor cleared). 0, or -ETIMEDOUT.
 int pwn_sync(struct pwn_node *n);
+
+// The name of a node linked into our input port named `port` (its node.name),
+// into buf (NUL-terminated); 0, or -1 when nothing is linked there, it isn't
+// known yet, or options.track_links is off. Any thread.
+int pwn_peer(struct pwn_node *n, const char *port, char *buf, size_t len);
 
 // The graph's rate in Hz as of the last cycle; 0 before the first.
 uint32_t pwn_graph_rate(struct pwn_node *n);

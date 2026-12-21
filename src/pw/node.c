@@ -9,6 +9,7 @@
 #include "node.h"
 #include "midi.h"
 #include "video.h"
+#include "links.h"
 #include "volume.h"
 #include <string.h>
 #include <errno.h>
@@ -48,7 +49,15 @@ struct pwn_node {
     atomic_uint_fast64_t epoch;
     atomic_uint rate;
     struct spa_source *tick; // a driver's (options.driver_hz), on the main loop
+    struct pwn_links *links; // options.track_links: who is linked (links.c)
+    uint32_t node_id; // ours in the registry; SPA_ID_INVALID until known
 };
+
+// A link into or out of us came or went (main loop thread).
+static void on_links_changed(void *data) {
+    struct pwn_node *n = data;
+    if (n->cb.links_changed) n->cb.links_changed(n->user);
+}
 
 // A driver's tick (main loop thread): a graph cycle, when we are driving.
 static void on_tick(void *data, uint64_t expirations) {
@@ -147,6 +156,8 @@ static void on_process(void *data, struct spa_io_position *position) {
 static void on_state_changed(void *data, enum pw_filter_state old, enum pw_filter_state state,
                              const char *error) {
     struct pwn_node *n = data;
+    // our id in the registry, once PipeWire has given the node one (pwn_peer)
+    n->node_id = pw_filter_get_node_id(n->filter);
     if (state == PW_FILTER_STATE_ERROR || (n->debug && state != old))
         fprintf(stderr, "node: %s%s%s\n", pw_filter_state_as_string(state), error ? ": " : "",
                 error ? error : "");
@@ -176,6 +187,7 @@ struct pwn_node *pwn_start(const struct pwn_options *o) {
     if (n == NULL) return NULL;
     n->cb = o->callbacks;
     n->user = o->user;
+    n->node_id = SPA_ID_INVALID;
     const char *dbg = o->debug_env ? getenv(o->debug_env) : NULL;
     n->debug = dbg && dbg[0] && dbg[0] != '0';
     pw_init(NULL, NULL);
@@ -207,6 +219,10 @@ struct pwn_node *pwn_start(const struct pwn_options *o) {
         struct timespec first = { 0, 1 }, every = { 0, (long)(1000000000ull / o->driver_hz) };
         if (n->tick == NULL || pw_loop_update_timer(l, n->tick, &first, &every, false) < 0) res = -1;
     }
+    if (res >= 0 && o->track_links) {
+        n->links = pwn_links_start(pw_filter_get_core(n->filter), &n->node_id, on_links_changed, n);
+        if (n->links == NULL) res = -1;
+    }
     if (res >= 0 && o->volume) {
         // after connecting: set before, the session manager never sees it
         // (wpctl says 0.00 and ignores set-volume)
@@ -219,6 +235,7 @@ struct pwn_node *pwn_start(const struct pwn_options *o) {
     if (res < 0 || pw_thread_loop_start(n->loop) < 0) goto fail;
     return n;
 fail:
+    pwn_links_stop(n->links);
     if (n->loop) {
         if (n->filter) pw_filter_destroy(n->filter);
         pw_thread_loop_destroy(n->loop);
@@ -301,6 +318,7 @@ int pwn_stop(struct pwn_node *n) {
     }
     pw_thread_loop_lock(n->loop);
     if (n->tick) pw_loop_destroy_source(pw_thread_loop_get_loop(n->loop), n->tick);
+    pwn_links_stop(n->links);
     pw_filter_destroy(n->filter);
     pw_thread_loop_unlock(n->loop);
     pw_thread_loop_stop(n->loop);
@@ -315,4 +333,12 @@ uint32_t pwn_graph_rate(struct pwn_node *n) {
 
 int pwn_sync(struct pwn_node *n) {
     return wait_cycle(n);
+}
+
+int pwn_peer(struct pwn_node *n, const char *port, char *buf, size_t len) {
+    if (n->links == NULL) return -1;
+    pw_thread_loop_lock(n->loop); // recursive: fine from links_changed too
+    int res = pwn_links_peer(n->links, n->node_id, port, buf, len);
+    pw_thread_loop_unlock(n->loop);
+    return res;
 }
