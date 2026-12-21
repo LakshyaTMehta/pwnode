@@ -32,7 +32,10 @@ node.remove(mic);
 ```
 
 SysEx7 (the default) survives MIDI 1.0 peers (ALSA, RTP-MIDI); SysEx8 and
-MIDI 2.0 resolution only survive UMP all the way.
+MIDI 2.0 resolution only survive UMP all the way. PipeWire doesn't convert UMP
+for every peer: its RTP-MIDI sink skips UMP entirely, so an output linked to
+one needs `.{ .midi1 = true }` (MIDI 1.0 bytes, each SysEx sent whole). Inputs
+take either.
 
 ## Freeing
 

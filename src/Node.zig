@@ -143,7 +143,8 @@ fn add(n: *Node, comptime S: type, dir: S.Direction, name: [:0]const u8, opts: S
     try n.ports.ensureUnusedCapacity(n.gpa, 1);
     const s = try S.create(n.gpa, dir, opts);
     const kind = if (S == audio.Stream) c.PWN_AUDIO else c.PWN_MIDI;
-    const id = c.pwn_add_port(n.pw, kind, if (dir == .in) c.PWN_IN else c.PWN_OUT, name.ptr, s);
+    const midi1: c_int = if (S == midi.Stream) @intFromBool(opts.midi1) else 0;
+    const id = c.pwn_add_port(n.pw, kind, if (dir == .in) c.PWN_IN else c.PWN_OUT, name.ptr, midi1, s);
     if (id < 0) {
         s.release(); // never published: nobody else can hold it
         log.err("adding port {s}: errno {d}", .{ name, -id });

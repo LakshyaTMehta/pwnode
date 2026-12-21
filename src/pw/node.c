@@ -27,6 +27,7 @@ struct port {
     enum pwn_dir dir;
     void *user;
     uint64_t midi_state; // MIDI 1.0 -> UMP conversion, across cycles
+    struct pwn_midi1_out *m1; // an output sending MIDI 1.0 bytes (else NULL)
 };
 
 struct pwn_node {
@@ -86,7 +87,7 @@ static void ports_cycle(struct pwn_node *n, enum pwn_dir dir, uint32_t frames, u
         if (p == NULL || p->dir != dir || p->kind == PWN_VIDEO) continue; // video: not yet
         if (p->kind == PWN_MIDI) {
             if (dir == PWN_IN) pwn_midi_in(p, &n->cb, p->user, rate, nsec, &p->midi_state, n->debug);
-            else pwn_midi_out(p, &n->cb, p->user);
+            else pwn_midi_out(p, &n->cb, p->user, p->m1);
             continue;
         }
         float *buf = pw_filter_get_dsp_buffer(p, frames);
@@ -192,19 +193,23 @@ fail:
     return NULL;
 }
 
-int pwn_add_port(struct pwn_node *n, enum pwn_kind kind, enum pwn_dir dir, const char *name, void *user) {
+int pwn_add_port(struct pwn_node *n, enum pwn_kind kind, enum pwn_dir dir, const char *name, int midi1, void *user) {
     if (kind == PWN_VIDEO) return -ENOTSUP;
     int id = 0;
     while (id < MAX_PORTS && atomic_load(&n->ports[id]) != NULL) id++;
     if (id == MAX_PORTS) return -ENOSPC;
     // MIDI: a control port. "32 bit raw UMP" is what makes it MIDI 2.0 (PipeWire
     // then lists it as "8 bit raw midi"); the format param asks for UMP too.
+    // midi1 (outputs only): plain MIDI 1.0 bytes instead.
+    midi1 = midi1 && kind == PWN_MIDI && dir == PWN_OUT;
+    struct pwn_midi1_out *m1 = NULL;
+    if (midi1 && (m1 = calloc(1, sizeof *m1)) == NULL) return -ENOMEM;
     uint8_t buf[256];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
     const struct spa_pod *params[1];
     uint32_t n_params = 0;
-    if (kind == PWN_MIDI) params[n_params++] = pwn_midi_format(&b);
-    const char *dsp = kind == PWN_MIDI ? "32 bit raw UMP" : "32 bit float mono audio";
+    if (kind == PWN_MIDI) params[n_params++] = pwn_midi_format(&b, midi1);
+    const char *dsp = kind != PWN_MIDI ? "32 bit float mono audio" : midi1 ? "8 bit raw midi" : "32 bit raw UMP";
     pw_thread_loop_lock(n->loop);
     struct port *p = pw_filter_add_port(
         n->filter, dir == PWN_IN ? PW_DIRECTION_INPUT : PW_DIRECTION_OUTPUT,
@@ -212,7 +217,11 @@ int pwn_add_port(struct pwn_node *n, enum pwn_kind kind, enum pwn_dir dir, const
         pw_properties_new(PW_KEY_FORMAT_DSP, dsp, PW_KEY_PORT_NAME, name, NULL),
         params, n_params);
     pw_thread_loop_unlock(n->loop);
-    if (p == NULL) return errno ? -errno : -EIO;
+    if (p == NULL) {
+        free(m1);
+        return errno ? -errno : -EIO;
+    }
+    p->m1 = m1;
     p->kind = kind;
     p->dir = dir;
     p->user = user;
@@ -230,9 +239,11 @@ int pwn_remove_port(struct pwn_node *n, int id) {
         fprintf(stderr, "node: port %d: a graph cycle is stuck; leaving the port in place\n", id);
         return -ETIMEDOUT;
     }
+    struct pwn_midi1_out *m1 = p->m1; // p goes with the port
     pw_thread_loop_lock(n->loop);
     pw_filter_remove_port(p);
     pw_thread_loop_unlock(n->loop);
+    free(m1);
     if (n->debug) fprintf(stderr, "node: - port %d\n", id);
     return 0;
 }

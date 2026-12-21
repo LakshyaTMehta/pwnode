@@ -52,8 +52,10 @@ struct pwn_node;
 struct pwn_node *pwn_start(const struct pwn_options *o);
 
 // Adds a port named `name` ("<node>:<name>"); its callbacks get `user`.
+// midi1 (MIDI outputs): the port sends MIDI 1.0 bytes instead of UMP, for peers
+// that take only those (PipeWire's RTP-MIDI sink drops UMP).
 // Returns the port's id (>= 0) or a negative errno.
-int pwn_add_port(struct pwn_node *n, enum pwn_kind kind, enum pwn_dir dir, const char *name, void *user);
+int pwn_add_port(struct pwn_node *n, enum pwn_kind kind, enum pwn_dir dir, const char *name, int midi1, void *user);
 
 // Removes port `id` and its links. 0: the realtime thread is done with it.
 int pwn_remove_port(struct pwn_node *n, int id);

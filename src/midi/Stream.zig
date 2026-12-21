@@ -19,6 +19,11 @@ pub const Options = struct {
     /// Packets the ring holds (rounded up to a power of two). A reader this
     /// far behind starts losing packets. A 1 KB JSON line is ~180 packets.
     packets: u32 = 4096,
+    /// An output sends MIDI 1.0 bytes instead of UMP (a SysEx whole, F0..F7):
+    /// for peers that take only those, like PipeWire's RTP-MIDI sink, which
+    /// drops UMP. Messages MIDI 1.0 can't carry (SysEx8, MIDI 2.0 resolution)
+    /// are lost or reduced.
+    midi1: bool = false,
 };
 
 life: Life = .{},
