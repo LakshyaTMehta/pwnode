@@ -24,6 +24,7 @@ const std = @import("std");
 const c = @import("c");
 const audio = @import("audio.zig");
 const midi = @import("midi.zig");
+const video = @import("video.zig");
 
 const Node = @This();
 
@@ -41,12 +42,21 @@ pub const Options = struct {
     /// A volume and mute (wpctl, pavucontrol, apps' sliders: the node's Props)
     /// scaling every audio output. Audio only: MIDI and video pass as they are.
     volume: bool = false,
+    /// "Video": a video node (media.type Video, category Capture, role Camera);
+    /// else an audio filter. A node is one graph with one clock: cameras that
+    /// must not stall each other each get their own node.
+    media_type: ?[:0]const u8 = null,
+    /// 0: follows whatever graph its links put it in. Else it drives that
+    /// graph at this many cycles a second: each cycle every video input takes
+    /// its newest frame (many cameras on one node, none clocking the others).
+    driver_hz: u32 = 0,
 };
 
 /// A port's stream, whatever its kind.
 const Port = union(enum) {
     audio: *audio.Stream,
     midi: *midi.Stream,
+    video: *video.Stream,
 
     fn id(p: Port) c_int {
         return switch (p) {
@@ -81,12 +91,15 @@ pub fn start(gpa: std.mem.Allocator, opts: Options) !*Node {
         .debug_env = if (opts.debug_env) |d| d.ptr else null,
         .media_class = if (opts.media_class) |m| m.ptr else null,
         .volume = opts.volume,
+        .media_type = if (opts.media_type) |m| m.ptr else null,
+        .driver_hz = opts.driver_hz,
         .user = n,
         .callbacks = .{
             .audio_in = audio.Stream.onIn,
             .audio_out = audio.Stream.onOut,
             .midi_in = midi.Stream.onIn,
             .midi_out = midi.Stream.onOut,
+            .video_in = video.Stream.onIn,
             .cycle = onCycle,
         },
     }) orelse return error.PipeWire;
@@ -139,10 +152,16 @@ pub fn midiOut(n: *Node, name: [:0]const u8, opts: midi.Options) !*midi.Stream {
     return n.add(midi.Stream, .out, name, opts);
 }
 
+/// A raw-video input port: PipeWire's thread copies each frame in, a
+/// video.Reader reads (in order, or only the newest). Formats: video.Format.
+pub fn videoIn(n: *Node, name: [:0]const u8, opts: video.Stream.Options) !*video.Stream {
+    return n.add(video.Stream, .in, name, opts);
+}
+
 fn add(n: *Node, comptime S: type, dir: S.Direction, name: [:0]const u8, opts: S.Options) !*S {
     try n.ports.ensureUnusedCapacity(n.gpa, 1);
     const s = try S.create(n.gpa, dir, opts);
-    const kind = if (S == audio.Stream) c.PWN_AUDIO else c.PWN_MIDI;
+    const kind = if (S == audio.Stream) c.PWN_AUDIO else if (S == video.Stream) c.PWN_VIDEO else c.PWN_MIDI;
     const midi1: c_int = if (S == midi.Stream) @intFromBool(opts.midi1) else 0;
     const id = c.pwn_add_port(n.pw, kind, if (dir == .in) c.PWN_IN else c.PWN_OUT, name.ptr, midi1, s);
     if (id < 0) {
@@ -151,7 +170,7 @@ fn add(n: *Node, comptime S: type, dir: S.Direction, name: [:0]const u8, opts: S
         return error.PipeWire;
     }
     s.id = id;
-    n.ports.appendAssumeCapacity(if (S == audio.Stream) .{ .audio = s } else .{ .midi = s });
+    n.ports.appendAssumeCapacity(if (S == audio.Stream) .{ .audio = s } else if (S == video.Stream) .{ .video = s } else .{ .midi = s });
     return s;
 }
 

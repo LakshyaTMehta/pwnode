@@ -5,7 +5,7 @@
 //!   output port: the app writes, PipeWire's thread reads once per graph cycle
 //!
 //!   audio  done: audio.Stream (in/out), audio.Reader, audio.Writer
-//!   video  TODO: video.Frame, video.Stream
+//!   video  inputs: video.Stream, video.Reader (frames in order or newest), video.convert
 //!   midi   done: midi.Stream (in/out, UMP), midi.Reader, midi.Json (lines over SysEx)
 //!
 //! Nodes start unlinked (node.autoconnect=false, node.dont-fallback=true);
@@ -15,7 +15,6 @@ pub const Node = @import("Node.zig");
 pub const audio = @import("audio.zig");
 pub const video = @import("video.zig");
 pub const midi = @import("midi.zig");
-pub const Stream = @import("stream.zig").Stream;
 
 /// Nanoseconds on PipeWire's clock (CLOCK_MONOTONIC).
 pub const Time = u64;
@@ -31,4 +30,6 @@ test {
     _ = @import("midi/Stream.zig");
     _ = @import("midi/ump.zig");
     _ = @import("midi/sysex.zig");
+    _ = @import("video/Ring.zig");
+    _ = @import("video/convert.zig");
 }

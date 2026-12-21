@@ -8,6 +8,7 @@
 // can hold the port, and PipeWire may free it.
 #include "node.h"
 #include "midi.h"
+#include "video.h"
 #include "volume.h"
 #include <string.h>
 #include <errno.h>
@@ -28,6 +29,8 @@ struct port {
     void *user;
     uint64_t midi_state; // MIDI 1.0 -> UMP conversion, across cycles
     struct pwn_midi1_out *m1; // an output sending MIDI 1.0 bytes (else NULL)
+    struct pwn_video_port video; // a video port's agreed format
+    char name[64]; // for logging
 };
 
 struct pwn_node {
@@ -44,7 +47,15 @@ struct pwn_node {
     _Atomic(struct port *) ports[MAX_PORTS];
     atomic_uint_fast64_t epoch;
     atomic_uint rate;
+    struct spa_source *tick; // a driver's (options.driver_hz), on the main loop
 };
+
+// A driver's tick (main loop thread): a graph cycle, when we are driving.
+static void on_tick(void *data, uint64_t expirations) {
+    (void)expirations;
+    struct pwn_node *n = data;
+    if (n->filter && pw_filter_is_driving(n->filter)) pw_filter_trigger_process(n->filter);
+}
 
 static float gain_get(struct pwn_node *n) {
     unsigned bits = atomic_load_explicit(&n->gain, memory_order_relaxed);
@@ -69,9 +80,15 @@ static void volume_publish(struct pwn_node *n) {
     pw_filter_update_params(n->filter, NULL, params, count);
 }
 
-// A node param set from outside: a volume slider writes Props.
+// A param set from outside: a volume slider writes the node's Props; a video
+// port's format is agreed on with its peer.
 static void on_param_changed(void *data, void *port_data, uint32_t id, const struct spa_pod *param) {
     struct pwn_node *n = data;
+    struct port *p = port_data;
+    if (p != NULL && p->kind == PWN_VIDEO && id == SPA_PARAM_Format) {
+        pwn_video_param(n->filter, p, &p->video, param, p->name, n->debug);
+        return;
+    }
     if (port_data != NULL || id != SPA_PARAM_Props || !n->has_volume) return;
     if (!pwn_volume_parse(param, &n->vol)) return;
     gain_set(n, pwn_volume_gain(&n->vol));
@@ -84,7 +101,11 @@ static void on_param_changed(void *data, void *port_data, uint32_t id, const str
 static void ports_cycle(struct pwn_node *n, enum pwn_dir dir, uint32_t frames, uint32_t rate, uint64_t nsec) {
     for (int i = 0; i < MAX_PORTS; i++) {
         struct port *p = atomic_load(&n->ports[i]);
-        if (p == NULL || p->dir != dir || p->kind == PWN_VIDEO) continue; // video: not yet
+        if (p == NULL || p->dir != dir) continue;
+        if (p->kind == PWN_VIDEO) { // inputs only (pwn_add_port)
+            pwn_video_in(p, &p->video, &n->cb, p->user, nsec);
+            continue;
+        }
         if (p->kind == PWN_MIDI) {
             if (dir == PWN_IN) pwn_midi_in(p, &n->cb, p->user, rate, nsec, &p->midi_state, n->debug);
             else pwn_midi_out(p, &n->cb, p->user, p->m1);
@@ -161,18 +182,31 @@ struct pwn_node *pwn_start(const struct pwn_options *o) {
     n->loop = pw_thread_loop_new(o->name, NULL);
     if (n->loop == NULL) goto fail;
     pw_thread_loop_lock(n->loop);
-    n->filter = pw_filter_new_simple(
-        pw_thread_loop_get_loop(n->loop), o->name,
-        pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, "Filter",
-                          PW_KEY_MEDIA_ROLE, "DSP", PW_KEY_NODE_NAME, o->name,
-                          PW_KEY_NODE_DESCRIPTION, o->description ? o->description : o->name,
-                          "node.autoconnect", "false",   // linked by hand
-                          "node.dont-fallback", "true", // never to the default device
-                          // last: with no class, its NULL ends the list here
-                          o->media_class ? PW_KEY_MEDIA_CLASS : NULL, o->media_class,
-                          NULL),
-        &events, n);
-    int res = n->filter ? pw_filter_connect(n->filter, PW_FILTER_FLAG_RT_PROCESS, NULL, 0) : -1;
+    int video = o->media_type && strcmp(o->media_type, "Video") == 0;
+    struct pw_properties *props = pw_properties_new(
+        PW_KEY_MEDIA_TYPE, video ? "Video" : "Audio",
+        PW_KEY_MEDIA_CATEGORY, video ? "Capture" : "Filter",
+        PW_KEY_MEDIA_ROLE, video ? "Camera" : "DSP",
+        PW_KEY_NODE_NAME, o->name,
+        PW_KEY_NODE_DESCRIPTION, o->description ? o->description : o->name,
+        "node.autoconnect", "false",   // linked by hand
+        "node.dont-fallback", "true", // never to the default device
+        NULL);
+    if (props && o->media_class) pw_properties_set(props, PW_KEY_MEDIA_CLASS, o->media_class);
+    if (props && o->driver_hz) {
+        // the graph's driver: everything linked to us follows our tick
+        pw_properties_set(props, PW_KEY_NODE_DRIVER, "true");
+        pw_properties_set(props, PW_KEY_PRIORITY_DRIVER, "200000");
+    }
+    n->filter = props ? pw_filter_new_simple(pw_thread_loop_get_loop(n->loop), o->name, props, &events, n) : NULL;
+    enum pw_filter_flags flags = PW_FILTER_FLAG_RT_PROCESS | (o->driver_hz ? PW_FILTER_FLAG_DRIVER : 0);
+    int res = n->filter ? pw_filter_connect(n->filter, flags, NULL, 0) : -1;
+    if (res >= 0 && o->driver_hz) {
+        struct pw_loop *l = pw_thread_loop_get_loop(n->loop);
+        n->tick = pw_loop_add_timer(l, on_tick, n);
+        struct timespec first = { 0, 1 }, every = { 0, (long)(1000000000ull / o->driver_hz) };
+        if (n->tick == NULL || pw_loop_update_timer(l, n->tick, &first, &every, false) < 0) res = -1;
+    }
     if (res >= 0 && o->volume) {
         // after connecting: set before, the session manager never sees it
         // (wpctl says 0.00 and ignores set-volume)
@@ -194,7 +228,7 @@ fail:
 }
 
 int pwn_add_port(struct pwn_node *n, enum pwn_kind kind, enum pwn_dir dir, const char *name, int midi1, void *user) {
-    if (kind == PWN_VIDEO) return -ENOTSUP;
+    if (kind == PWN_VIDEO && dir == PWN_OUT) return -ENOTSUP; // video outputs: not yet
     int id = 0;
     while (id < MAX_PORTS && atomic_load(&n->ports[id]) != NULL) id++;
     if (id == MAX_PORTS) return -ENOSPC;
@@ -204,28 +238,38 @@ int pwn_add_port(struct pwn_node *n, enum pwn_kind kind, enum pwn_dir dir, const
     midi1 = midi1 && kind == PWN_MIDI && dir == PWN_OUT;
     struct pwn_midi1_out *m1 = NULL;
     if (midi1 && (m1 = calloc(1, sizeof *m1)) == NULL) return -ENOMEM;
-    uint8_t buf[256];
+    uint8_t buf[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof buf);
     const struct spa_pod *params[1];
     uint32_t n_params = 0;
     if (kind == PWN_MIDI) params[n_params++] = pwn_midi_format(&b, midi1);
-    const char *dsp = kind != PWN_MIDI ? "32 bit float mono audio" : midi1 ? "8 bit raw midi" : "32 bit raw UMP";
+    if (kind == PWN_VIDEO) params[n_params++] = pwn_video_format(&b);
+    // video ports have no DSP format: theirs is agreed on with the peer
+    const char *dsp = kind == PWN_VIDEO ? NULL
+        : kind != PWN_MIDI ? "32 bit float mono audio" : midi1 ? "8 bit raw midi" : "32 bit raw UMP";
     pw_thread_loop_lock(n->loop);
     struct port *p = pw_filter_add_port(
         n->filter, dir == PWN_IN ? PW_DIRECTION_INPUT : PW_DIRECTION_OUTPUT,
         PW_FILTER_PORT_FLAG_MAP_BUFFERS, sizeof(struct port),
-        pw_properties_new(PW_KEY_FORMAT_DSP, dsp, PW_KEY_PORT_NAME, name, NULL),
+        dsp ? pw_properties_new(PW_KEY_FORMAT_DSP, dsp, PW_KEY_PORT_NAME, name, NULL)
+            : pw_properties_new(PW_KEY_PORT_NAME, name, NULL),
         params, n_params);
+    if (p != NULL) {
+        // filled in before the loop runs again: a video format may be agreed on
+        // (on_param_changed) as soon as it does
+        p->m1 = m1;
+        p->kind = kind;
+        p->dir = dir;
+        p->user = user;
+        p->midi_state = 0;
+        p->video = (struct pwn_video_port){ .format = PWN_VIDEO_UNKNOWN };
+        snprintf(p->name, sizeof p->name, "%s", name);
+    }
     pw_thread_loop_unlock(n->loop);
     if (p == NULL) {
         free(m1);
         return errno ? -errno : -EIO;
     }
-    p->m1 = m1;
-    p->kind = kind;
-    p->dir = dir;
-    p->user = user;
-    p->midi_state = 0;
     atomic_store(&n->ports[id], p); // published: the next cycle sees it, filled in
     if (n->debug) fprintf(stderr, "node: + port %d %s\n", id, name);
     return id;
@@ -256,6 +300,7 @@ int pwn_stop(struct pwn_node *n) {
         return res;
     }
     pw_thread_loop_lock(n->loop);
+    if (n->tick) pw_loop_destroy_source(pw_thread_loop_get_loop(n->loop), n->tick);
     pw_filter_destroy(n->filter);
     pw_thread_loop_unlock(n->loop);
     pw_thread_loop_stop(n->loop);

@@ -19,6 +19,24 @@
 enum pwn_kind { PWN_AUDIO, PWN_VIDEO, PWN_MIDI };
 enum pwn_dir { PWN_IN, PWN_OUT };
 
+// Raw video formats a video input takes.
+enum pwn_video_format {
+    PWN_VIDEO_UNKNOWN = 0, PWN_VIDEO_I420, PWN_VIDEO_NV12, PWN_VIDEO_YUY2, PWN_VIDEO_UYVY,
+    PWN_VIDEO_RGB, PWN_VIDEO_BGRX, PWN_VIDEO_RGBX
+};
+
+// One frame as PipeWire hands it over, valid only during the callback: one
+// block holding every plane (a v4l2 camera) or one block per plane (a
+// GStreamer feeder). stride: bytes per row of the block's (first) plane; 0 = packed.
+struct pwn_video_frame {
+    int format; // enum pwn_video_format
+    uint32_t width, height;
+    uint32_t blocks; // 1-4
+    const uint8_t *data[4];
+    uint32_t size[4];
+    int32_t stride[4];
+};
+
 struct pwn_callbacks {
     // in: this cycle's `n` samples at `rate` Hz, the cycle starting at `nsec`
     // (CLOCK_MONOTONIC). Linked sources are mixed; unlinked: silence.
@@ -30,6 +48,8 @@ struct pwn_callbacks {
     // out: the next message to send into `words` (room for `max`): its length
     // in words, 0 when there is none. Called until 0 or the buffer is full.
     uint32_t (*midi_out)(void *user, uint32_t *words, uint32_t max);
+    // in: a frame arrived (this cycle's; at most one per cycle). Copy what you need.
+    void (*video_in)(void *user, const struct pwn_video_frame *frame, uint64_t nsec);
     // NULL, or once per cycle after every input and before any output, with the
     // node's `user` (pwn_options): a processor turning this cycle's inputs into
     // its outputs with no added latency. Realtime: no blocking, no allocating.
@@ -43,6 +63,13 @@ struct pwn_options {
     const char *media_class; // NULL, or e.g. "Audio/Source" (apps can then pick it as a mic)
     void *user;              // for callbacks.cycle
     bool volume;             // a volume (wpctl, apps' sliders) scaling the audio outputs
+    // NULL or "Audio": media.type Audio, an audio filter; "Video": a video node
+    // (media.category Capture, media.role Camera)
+    const char *media_type;
+    // 0: a follower, in whatever graph its links put it. Else a driver ticking
+    // this many times a second: each tick every input takes its newest frame
+    // (cam-hub: many cameras, none of them clocking the others).
+    uint32_t driver_hz;
     struct pwn_callbacks callbacks;
 };
 

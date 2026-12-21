@@ -20,7 +20,7 @@ pub fn build(b: *std.Build) void {
     });
     // libpipewire through the dev shell's pkg-config
     mod.linkSystemLibrary("libpipewire-0.3", .{});
-    for ([_][]const u8{ "src/pw/node.c", "src/pw/midi.c", "src/pw/volume.c" }) |f|
+    for ([_][]const u8{ "src/pw/node.c", "src/pw/midi.c", "src/pw/video.c", "src/pw/volume.c" }) |f|
         mod.addCSourceFile(.{ .file = b.path(f), .flags = &.{ "-std=gnu11", "-Wall" } });
 
     const test_step = b.step("test", "Run tests");
@@ -52,6 +52,21 @@ pub fn build(b: *std.Build) void {
         }),
     });
     b.installArtifact(midi);
+
+    // Live test: a video input, frames in order or newest.
+    const video_ex = b.addExecutable(.{
+        .name = "video",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/video.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "pwnode", .module = mod }},
+        }),
+    });
+    b.installArtifact(video_ex);
+    const run_video = b.addRunArtifact(video_ex);
+    run_video.addPassthruArgs();
+    b.step("video", "Run the video test node: -- [SECONDS] [next|latest]").dependOn(&run_video.step);
 
     // Tool: print the JSON lines arriving on a MIDI input.
     const listen = b.addExecutable(.{

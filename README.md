@@ -3,8 +3,8 @@
 PipeWire nodes whose ports are streams, added and removed while the node
 runs. Shared by commander, stenographer, watcher, cam-hub, tapo-kasa.
 
-**Status:** audio and MIDI 2.0 ports (in and out) work. Video is an API
-sketch (`src/video.zig`, `src/stream.zig`).
+**Status:** audio and MIDI 2.0 ports (in and out) and raw-video inputs work.
+Video outputs: not yet.
 
 ```zig
 const node = try pw.Node.start(gpa, .{ .name = "commander" });
