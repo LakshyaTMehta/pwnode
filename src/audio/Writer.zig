@@ -8,6 +8,10 @@
 //! `write` waits while about `latency_ms` is already queued, so an app making
 //! audio faster than realtime (a file) is paced by the graph. With nothing
 //! playing (unlinked, graph stopped) it stops waiting and the ring overwrites.
+//! It queues at most `latency_ms` more at a time, however much it is given:
+//! PipeWire's thread drops what is queued beyond 3x `latency_ms` (Stream.onOut),
+//! and a big write on top of a full queue went over that (a TTS app's 0.1 s
+//! pieces lost all but their last few ms).
 
 const std = @import("std");
 const Stream = @import("Stream.zig");
@@ -52,7 +56,8 @@ pub fn write(w: *Writer, io: std.Io, gpa: std.mem.Allocator, samples: []const f3
     const target = @as(u64, s.opts.latency_ms) * graph / 1000;
     while (data.len > 0) {
         try w.waitForRoom(io, target, graph);
-        const k = @min(data.len, s.ring.maxWrite());
+        // queued stays under 2x target: never over onOut's 3x
+        const k = @min(data.len, s.ring.maxWrite(), @max(target, 1));
         s.ring.write(data[0..k], graph, 0);
         data = data[k..];
     }
