@@ -101,7 +101,7 @@ pub const Stream = struct {
         return s.life.isClosed();
     }
 
-    /// When the newest frame came (ns, PipeWire's clock) and its size;
+    /// When the newest frame came (ns, CLOCK_MONOTONIC) and its size;
     /// null before the first. Any thread.
     pub fn newest(s: *const Stream) ?struct { t: u64, width: u32, height: u32 } {
         const t = s.last_t.load(.acquire);
@@ -128,7 +128,11 @@ pub const Stream = struct {
         }
         _ = s.ring.write(meta, blocks[0..n]);
         s.last_size.store(@as(u64, f.width) << 32 | f.height, .monotonic);
-        s.last_t.store(@max(nsec, 1), .release);
+        // our clock, not the frame's: a network camera's graph runs on its own
+        var ts: std.c.timespec = undefined;
+        _ = std.c.clock_gettime(.MONOTONIC, &ts);
+        const now: u64 = @intCast(@as(i128, ts.sec) * std.time.ns_per_s + ts.nsec);
+        s.last_t.store(@max(now, 1), .release);
     }
 };
 
