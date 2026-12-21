@@ -32,6 +32,28 @@ pub const Json = struct {
         while (e.next()) |p| try stream.send(p);
     }
 
+    /// An output many threads send whole lines to: a stream takes one
+    /// writer, and one line's SysEx packets must not interleave with
+    /// another's, so one line at a time. As a callback (`mirror`) it fits
+    /// livefs's Bus.mirror: every line a service publishes goes out as MIDI.
+    pub const Locked = struct {
+        out: *Stream,
+        opts: Json.Options = .{},
+        mutex: std.c.pthread_mutex_t = std.c.PTHREAD_MUTEX_INITIALIZER,
+
+        pub fn send(l: *Locked, line: []const u8) void {
+            _ = std.c.pthread_mutex_lock(&l.mutex);
+            defer _ = std.c.pthread_mutex_unlock(&l.mutex);
+            Json.send(l.out, l.opts, line) catch |e| std.log.scoped(.pwnode).warn("MIDI out: {t}", .{e});
+        }
+
+        /// `ctx`: a *Locked.
+        pub fn mirror(ctx: *anyopaque, line: []const u8) void {
+            const l: *Locked = @ptrCast(@alignCast(ctx));
+            l.send(line);
+        }
+    };
+
     /// Lines from an input port; other packets are skipped.
     pub const Reader = struct {
         packets: midi_reader,
