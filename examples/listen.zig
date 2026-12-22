@@ -1,4 +1,5 @@
-//! pwnode-listen [NAME]: prints each JSON line (our SysEx) that arrives on a
+//! pwnode-listen [NAME]: prints each JSON line (our SysEx, or a note, knob, ...
+//! as {"topic":"midi",...}: midi.Lines) that arrives on a
 //! MIDI input, until ^C. The node is NAME (default "pwnode-listen") with one
 //! input, "<NAME>:in"; link a MIDI output to it, e.g.
 //!   pw-link commander:command pwnode-listen:in
@@ -16,7 +17,7 @@ pub fn main(init: std.process.Init) !void {
     defer node.stop();
     const in = try node.midiIn("in", .{});
     var buf: [64 * 1024]u8 = undefined;
-    var lines: pw.midi.Json.Reader = .init(in, &buf);
+    var lines: pw.midi.Lines = .init(in, &buf);
     defer lines.deinit();
     std.debug.print("listening on {s}:in\n", .{name});
 

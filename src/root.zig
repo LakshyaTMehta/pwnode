@@ -6,7 +6,7 @@
 //!
 //!   audio  done: audio.Stream (in/out), audio.Reader, audio.Writer
 //!   video  inputs: video.Stream, video.Reader (frames in order or newest), video.convert
-//!   midi   done: midi.Stream (in/out, UMP), midi.Reader, midi.Json (lines over SysEx)
+//!   midi   done: midi.Stream (in/out, UMP), midi.Reader, midi.Json (lines over SysEx), midi.Lines (+ notes/controllers as JSON)
 //!
 //! Nodes start unlinked (node.autoconnect=false, node.dont-fallback=true);
 //! links are made by hand and kept by the session manager.
@@ -30,6 +30,8 @@ test {
     _ = @import("midi/Stream.zig");
     _ = @import("midi/ump.zig");
     _ = @import("midi/sysex.zig");
+    _ = @import("midi/message.zig");
+    _ = @import("midi.zig");
     _ = @import("video/Ring.zig");
     _ = @import("video/convert.zig");
 }

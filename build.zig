@@ -80,6 +80,18 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(listen);
 
+    // Tool: send lines from stdin out of a MIDI output (notes, knobs, SysEx lines).
+    const send = b.addExecutable(.{
+        .name = "pwnode-send",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/send.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "pwnode", .module = mod }},
+        }),
+    });
+    b.installArtifact(send);
+
     // Tool: print the level of what is linked to an audio input.
     const level = b.addExecutable(.{
         .name = "pwnode-level",
