@@ -28,6 +28,11 @@ const ctl = try node.midiIn("control", .{});
 var lines: pw.midi.Json.Reader = .init(ctl, &buf);
 while (try lines.next(io, 1000)) |line| { ... }
 
+// A controller's notes and knobs as JSON lines too, both ways (src/midi/message.zig):
+// {"topic":"midi","type":"cc","channel":1,"control":7,"value":64}
+var all: pw.midi.Lines = .init(ctl, &buf);           // SysEx lines and messages
+try pw.midi.Lines.send(cmd, .{}, line);               // a "topic":"midi" line as that message
+
 node.remove(mic);
 ```
 
@@ -35,7 +40,8 @@ SysEx7 (the default) survives MIDI 1.0 peers (ALSA, RTP-MIDI); SysEx8 and
 MIDI 2.0 resolution only survive UMP all the way. PipeWire doesn't convert UMP
 for every peer: its RTP-MIDI sink skips UMP entirely, so an output linked to
 one needs `.{ .midi1 = true }` (MIDI 1.0 bytes, each SysEx sent whole). Inputs
-take either.
+take either. Tools: `pwnode-listen` prints what arrives on an input, `pwnode-send`
+sends stdin's lines out of an output.
 
 ## Freeing
 
