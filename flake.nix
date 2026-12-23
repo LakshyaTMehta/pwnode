@@ -9,7 +9,7 @@
     in
     {
       devShells.${system}.default = pkgs.mkShell {
-        packages = [ pkgs.zig pkgs.pkg-config pkgs.pipewire ];
+        packages = [ pkgs.zig pkgs.pkg-config pkgs.pipewire pkgs.speexdsp ]; # speexdsp: pwnode-dsp
       };
     };
 }

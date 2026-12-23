@@ -23,8 +23,26 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "src/pw/node.c", "src/pw/midi.c", "src/pw/video.c", "src/pw/links.c", "src/pw/volume.c" }) |f|
         mod.addCSourceFile(.{ .file = b.path(f), .flags = &.{ "-std=gnu11", "-Wall" } });
 
+    // pwnode-dsp (src/dsp): signal processing for nodes, a module of its own: it links
+    // speexdsp (the echo canceller), which plain nodes don't need.
+    const speex = b.addTranslateC(.{
+        .root_source_file = b.path("src/dsp/speex.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    speex.linkSystemLibrary("speexdsp", .{});
+    const dsp = b.addModule("pwnode-dsp", .{
+        .root_source_file = b.path("src/dsp/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "speex", .module = speex.createModule() }},
+    });
+    dsp.linkSystemLibrary("speexdsp", .{});
+
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mod })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = dsp })).step);
 
     // Live test: a node that copies its input to its output, while ports come and go.
     const loopback = b.addExecutable(.{
