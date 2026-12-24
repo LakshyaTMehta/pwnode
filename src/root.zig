@@ -7,11 +7,13 @@
 //!   audio  done: audio.Stream (in/out), audio.Reader, audio.Writer
 //!   video  inputs: video.Stream, video.Reader (frames in order or newest), video.convert
 //!   midi   done: midi.Stream (in/out, UMP), midi.Reader, midi.Json (lines over SysEx), midi.Lines (+ notes/controllers as JSON)
+//!   graph  the whole graph: every node, port and link (properties, state); links made and removed
 //!
 //! Nodes start unlinked (node.autoconnect=false, node.dont-fallback=true);
 //! links are made by hand and kept by the session manager.
 
 pub const Node = @import("Node.zig");
+pub const Graph = @import("Graph.zig");
 pub const audio = @import("audio.zig");
 pub const video = @import("video.zig");
 pub const midi = @import("midi.zig");

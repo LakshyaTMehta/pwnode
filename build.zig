@@ -20,7 +20,7 @@ pub fn build(b: *std.Build) void {
     });
     // libpipewire through the dev shell's pkg-config
     mod.linkSystemLibrary("libpipewire-0.3", .{});
-    for ([_][]const u8{ "src/pw/node.c", "src/pw/midi.c", "src/pw/video.c", "src/pw/links.c", "src/pw/volume.c" }) |f|
+    for ([_][]const u8{ "src/pw/node.c", "src/pw/midi.c", "src/pw/video.c", "src/pw/links.c", "src/pw/volume.c", "src/pw/graph.c" }) |f|
         mod.addCSourceFile(.{ .file = b.path(f), .flags = &.{ "-std=gnu11", "-Wall" } });
 
     // pwnode-dsp (src/dsp): signal processing for nodes, a module of its own: it links
@@ -121,4 +121,16 @@ pub fn build(b: *std.Build) void {
         }),
     });
     b.installArtifact(level);
+
+    // Tool: the whole graph (pw.Graph): list, watch, link, unlink.
+    const graph = b.addExecutable(.{
+        .name = "pwnode-graph",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/graph.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "pwnode", .module = mod }},
+        }),
+    });
+    b.installArtifact(graph);
 }

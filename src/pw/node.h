@@ -13,6 +13,7 @@
 // that the port's `user` data may be freed. If the wait times out the port is
 // left in place and -ETIMEDOUT returned: the caller must then NOT free `user`.
 #pragma once
+#include "graph.h" // the whole graph (Graph.zig), for Zig through this header
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
